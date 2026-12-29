@@ -26,6 +26,10 @@
 
 ## Сборка
 
-Исходники собираются в Android Studio с Android SDK 34 и JDK 17. Релизный APK подписывается тем же ключом, что и предыдущие версии.
+Откройте [Actions → Build APK](https://github.com/vnenapravo7-source/18-tv/actions/workflows/build-apk.yml) и нажмите **Run workflow** на ветке `main`. После выполнения подписанный APK появится в разделе **Artifacts** выбранного запуска. Версия берётся из `app/build.gradle`.
+
+Сборка проверяет, что APK подписан тем же сертификатом, что и опубликованное приложение. Для работы с исходниками в Android Studio нужны Android SDK 34 и JDK 17.
+
+Браузерные проверки пульта запускаются командой `node tests/remote-smoke.cjs` после установки Playwright и Chromium.
 
 Иконка сайта загружается с его собственного адреса. Для правил рекламы сверены [EasyList](https://easylist.to/), [uBlock Origin](https://github.com/uBlockOrigin/uAssets) и [AdGuard Filters](https://github.com/AdguardTeam/AdguardFilters).

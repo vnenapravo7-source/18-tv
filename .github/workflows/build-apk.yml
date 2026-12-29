@@ -1,0 +1,79 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    environment: release-signing
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Get pinned ZXing dependency
+        shell: pwsh
+        run: |
+          $jar = Join-Path $env:RUNNER_TEMP 'core-3.5.3.jar'
+          Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $jar
+          if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {
+            throw 'ZXing dependency checksum mismatch'
+          }
+          node --check app/src/main/assets/remote.js
+          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed' }
+
+      - name: Build, test and sign
+        id: apk
+        shell: pwsh
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.APK_SIGNING_KEYSTORE_B64 }}
+        run: |
+          if (-not $env:SIGNING_KEYSTORE_B64) { throw 'The release signing secret is missing' }
+
+          $gradle = Get-Content -Raw app/build.gradle
+          $version = [regex]::Match($gradle, "(?m)^\s*versionName\s+'([0-9.]+)'").Groups[1].Value
+          $code = [regex]::Match($gradle, '(?m)^\s*versionCode\s+(\d+)').Groups[1].Value
+          if (-not $version -or -not $code) { throw 'Version is missing in app/build.gradle' }
+
+          New-Item -ItemType Directory -Force .build | Out-Null
+          $keystore = Join-Path (Join-Path $PWD.Path '.build') 'tvlinks.keystore'
+          try {
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:SIGNING_KEYSTORE_B64))
+            Remove-Item Env:SIGNING_KEYSTORE_B64
+            $tools = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0'
+            $build = @{
+              Jdk = $env:JAVA_HOME_17_X64
+              AndroidJar = Join-Path $env:ANDROID_HOME 'platforms/android-34/android.jar'
+              BuildTools = $tools
+              ZxingJar = Join-Path $env:RUNNER_TEMP 'core-3.5.3.jar'
+              Version = $version
+              VersionCode = $code
+            }
+            .\build-apk.ps1 @build
+
+            $apk = "18-TV-$version.apk"
+            $signature = & (Join-Path $tools 'apksigner.bat') verify --print-certs $apk
+            if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed' }
+            $digest = [regex]::Match(($signature -join [Environment]::NewLine), 'Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})').Groups[1].Value
+            if ($digest -ne 'af643d7bbd4c28ea795b18902c25ed318733eb4e9582e55018b0d7009e9d68d4') {
+              throw 'The APK uses a different signing certificate from the published app'
+            }
+            "file=$apk" >> $env:GITHUB_OUTPUT
+            "SHA-256: $((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          } finally {
+            if (Test-Path -LiteralPath $keystore) { Remove-Item -LiteralPath $keystore -Force }
+          }
+
+      - name: Save signed APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.apk.outputs.file }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
