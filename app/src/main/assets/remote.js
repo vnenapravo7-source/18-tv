@@ -17,6 +17,7 @@ function tvRemote(command) {
                 || element !== element.parentElement.querySelector(':scope > a[href*="/video/"]')) return null;
         return element.origin === location.origin && /^\/video\/[^/]+/.test(element.pathname) ? element.href : null;
     };
+    const isVideoCard = element => !!((firstSite && element?.matches(firstThumb)) || secondCard(element));
     const siteHeader = 'header,nav,[role=banner],[role=navigation],#header,#main-menu,#leftMenu,.submenu-container,' + firstBars;
     const sectionNodes = () => {
         const found = [];
@@ -61,11 +62,15 @@ function tvRemote(command) {
     const height = viewport?.height || window.innerHeight;
     const left = viewport?.offsetLeft || 0;
     const top = viewport?.offsetTop || 0;
-    const focusRect = element => {
-        const image = firstSite && element.matches(firstThumb) ? element.querySelector('img') : null;
-        const thumbBox = image?.getBoundingClientRect();
-        return thumbBox?.width > 2 ? thumbBox : element.getBoundingClientRect();
+    const cardSurface = element => {
+        if (isVideoCard(element)) {
+            for (const media of element.querySelectorAll('img,video')) {
+                if (media.clientWidth > 2 && media.clientHeight > 2) return media;
+            }
+        }
+        return element;
     };
+    const focusRect = element => cardSurface(element).getBoundingClientRect();
     const current = active && focusRect(active);
     const visible = rect => rect.width > 2 && rect.height > 2
         && rect.right > left && rect.bottom > top && rect.left < left + width && rect.top < top + height;
@@ -101,11 +106,18 @@ function tvRemote(command) {
     };
     const selectElement = (element, rect) => {
         state.selected?.removeAttribute('data-tvlinks-selected');
+        state.selected?.removeAttribute('data-tvlinks-card-selected');
         state.selected = element;
-        state.lastPoint = point(rect);
+        const card = isVideoCard(element);
         element.setAttribute('data-tvlinks-selected', '');
+        element.toggleAttribute('data-tvlinks-card-selected', card);
         element.focus({preventScroll: true});
-        if (firstSite) {
+        if (secondCard(element)) {
+            cardSurface(element).scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
+            rect = focusRect(element);
+        }
+        state.lastPoint = point(rect);
+        if (card) {
             if (!state.cardFrame) {
                 const frame = document.createElement('div');
                 frame.setAttribute('data-tvlinks-card-frame', '');
@@ -116,8 +128,8 @@ function tvRemote(command) {
                 state.cardFrame = frame;
                 state.drawCardFrame = () => {
                     const selected = state.selected;
-                    const box = selected?.matches(firstThumb) ? focusRect(selected) : null;
-                    if (!selected?.isConnected || !selected.matches(firstThumb) || !box || box.width <= 2
+                    const box = isVideoCard(selected) ? focusRect(selected) : null;
+                    if (!selected?.isConnected || !box || box.width <= 2
                             || box.height <= 2 || document.fullscreenElement) {
                         frame.style.display = 'none';
                         return;
@@ -129,8 +141,8 @@ function tvRemote(command) {
                 window.addEventListener('resize', state.drawCardFrame);
                 document.addEventListener('fullscreenchange', state.drawCardFrame);
             }
-            state.drawCardFrame();
         }
+        state.drawCardFrame?.();
     };
     const target = element => {
         let preview = element.querySelector('img,video');
@@ -378,7 +390,7 @@ function tvRemote(command) {
     if (!document.getElementById('tvlinks-focus-style')) {
         const style = document.createElement('style');
         style.id = 'tvlinks-focus-style';
-        style.textContent = 'html[data-tvlinks-focus] :is([data-tvlinks-selected]:not(' + firstThumb + '),input:focus,textarea:focus,select:focus)'
+        style.textContent = 'html[data-tvlinks-focus] :is([data-tvlinks-selected]:not([data-tvlinks-card-selected]),input:focus,textarea:focus,select:focus)'
             + '{outline:3px solid #a6f3be!important;outline-offset:-3px!important}'
             + 'html[data-tvlinks-focus] .plyr:has([data-tvlinks-selected]) .plyr__controls'
             + '{opacity:1!important;transform:none!important;pointer-events:auto!important}'
@@ -390,6 +402,7 @@ function tvRemote(command) {
         document.documentElement.removeAttribute('data-tvlinks-focus');
         document.documentElement.removeAttribute('data-tvlinks-reduce-nav');
         state.selected?.removeAttribute('data-tvlinks-selected');
+        state.selected?.removeAttribute('data-tvlinks-card-selected');
         state.selected = null;
         state.drawCardFrame?.();
         return null;
@@ -406,16 +419,18 @@ function tvRemote(command) {
         && (!secondSite || isFeedCandidate(active));
     const align = usable ? point(current) : state.lastPoint || [left + width / 2, top + height / 2];
     if (command === 'initial' && usable) {
-        if (firstSite && active.matches(firstThumb)) selectElement(active, current);
+        if (isVideoCard(active)) selectElement(active, current);
         return target(active);
     }
 
+    const movingUpFromFirstCard = firstSite && command === 'up' && active?.matches(firstThumb);
     const candidates = () => Array.from(document.querySelectorAll(selector), element => ({
         element, rect: focusRect(element)
     })).filter(({element, rect}) => {
         if (!visible(rect) || element.matches(':disabled,[aria-disabled=true],[data-tvlinks-section],[data-tvlinks-preview]')
                 || element.closest('[inert],[aria-hidden=true],.middleOutstreamPlayer,.relatedOutstreamPlayer')) return false;
         if (firstSite) {
+            if (movingUpFromFirstCard && element.closest(siteHeader + ',#headerWrapper,.pornhub_logo_straight')) return false;
             const card = element.closest('.videoWrapper,.videoblock,.pcVideoListItem,.js-videoListItem');
             const thumb = card?.querySelector(firstThumb);
             if (thumb && element !== thumb) return false;
@@ -447,28 +462,34 @@ function tvRemote(command) {
             && (!usable || active?.matches('video,iframe') || active?.closest(playerArea))) {
         return select({element: availableSkip, rect: availableSkip.getBoundingClientRect()});
     }
-    const list = candidates();
-    if (!usable && list.length) return select(pickEdge(list, false));
-    if (usable && directional) {
-        const [x, y] = align;
+    const nearest = (list, origin) => {
+        const fromCard = isVideoCard(active);
+        const [x, y] = fromCard ? [origin.left + origin.width / 2, origin.top + origin.height / 2] : point(origin);
         let best;
         let score = Infinity;
         for (const item of list) {
             const {element, rect} = item;
             if (element === active || element.contains(active) && !active.matches('video,iframe')) continue;
-            const [nextX, nextY] = point(rect);
+            const [nextX, nextY] = fromCard && isVideoCard(element)
+                ? [rect.left + rect.width / 2, rect.top + rect.height / 2] : point(rect);
             const primary = sign * (horizontal ? nextX - x : nextY - y);
             if (primary <= 4) continue;
             const offset = horizontal ? Math.abs(nextY - y) : Math.abs(nextX - x);
             const gap = horizontal
-                ? Math.max(0, current.top - rect.bottom, rect.top - current.bottom)
-                : Math.max(0, current.left - rect.right, rect.left - current.right);
+                ? Math.max(0, origin.top - rect.bottom, rect.top - origin.bottom)
+                : Math.max(0, origin.left - rect.right, rect.left - origin.right);
             const rank = primary + 0.75 * offset + 4 * gap;
             if (rank < score) {
                 score = rank;
                 best = item;
             }
         }
+        return best;
+    };
+    const list = candidates();
+    if (!usable && list.length) return select(pickEdge(list, false));
+    if (usable && directional) {
+        const best = nearest(list, current);
         if (best) return select(best);
     }
 
@@ -484,7 +505,8 @@ function tvRemote(command) {
                 top: horizontal ? 0 : sign * height * 0.52, behavior: 'instant'});
             const after = horizontal ? box.scrollLeft : box.scrollTop;
             if (before === after) continue;
-            const next = pickEdge(candidates().filter(item => item.element !== active), true);
+            const available = candidates().filter(item => item.element !== active);
+            const next = isVideoCard(active) ? nearest(available, focusRect(active)) : pickEdge(available, true);
             if (next) return select(next);
             return null;
         }
