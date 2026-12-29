@@ -12,6 +12,10 @@ import java.util.concurrent.TimeUnit;
 public final class PairingSmoke {
     public static void main(String[] args) throws Exception {
         assert AdRules.blocks("media.trafficjunky.net", "/delivery/ad.js");
+        assert AdRules.blocks("static.trafficjunky.com", "/invocation/embeddedads/production/embeddedads.es6.min.js");
+        assert AdRules.blocks("rt.pornhub.com", "/_xa/ads");
+        assert AdRules.blocks("ep.phncdn.com", "/prod/9.2.7/outstream-player.min.js");
+        assert !AdRules.blocks("ep.phncdn.com", "/prod/9.2.7/mobile-player.min.js");
         assert AdRules.blocks("sex-studentki.live", "/front/js/vads.js");
         assert !AdRules.blocks("sex-studentki.live", "/front/js/plyr.polyfilled.js");
         assert !AdRules.blocks("ew.phncdn.com", "/preview.mp4");

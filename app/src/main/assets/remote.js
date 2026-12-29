@@ -1,11 +1,16 @@
 function tvRemote(command) {
-    const playerControls = '.plyr__control[data-plyr=fullscreen],.vjs-fullscreen-control,.jw-icon-fullscreen,.mgp_fullscreen,[data-action=fullscreen]';
+    const skipControls = '.mgp_skipAd,.mgp_adSkipButton,.mgp_adSkip,.vjs-skip-button,.ima-skip-button,.jw-skip,.jw-skiptext,'
+        + '[data-action=skip-ad],[id*=skipAd i],[class*=skipAd i],[class*=ad-skip i],[class*=skip-ad i]';
+    const playerControls = '.plyr__control[data-plyr=fullscreen],.vjs-fullscreen-control,.jw-icon-fullscreen,.mgp_fullscreen,[data-action=fullscreen],'
+        + skipControls;
     const playerArea = '.plyr,.video-js,.jwplayer,.mgp_container,[data-video-player]';
     const selector = 'a[href],button,input:not([type=hidden]),select,textarea,summary,iframe,video,[role=button],[role=link],[role=menuitem],[tabindex],'
         + playerControls;
     const secondSite = location.hostname === 'sex-studentki.live' || location.hostname.endsWith('.sex-studentki.live');
+    const firstSite = location.hostname === 'pornhub.com' || location.hostname.endsWith('.pornhub.com');
     const secondBars = '#header .menu,.submenu-container,.submenu.has-yr-link';
-    const siteHeader = 'header,nav,[role=banner],[role=navigation],#header,#main-menu,#leftMenu,.submenu-container';
+    const firstBars = '#mobileHeader .bottomNav,#mobileHeader .orientationMenuWrap,.headerPaidTabs';
+    const siteHeader = 'header,nav,[role=banner],[role=navigation],#header,#main-menu,#leftMenu,.submenu-container,' + firstBars;
     const sectionNodes = () => {
         const found = [];
         const labels = new Set();
@@ -13,9 +18,11 @@ function tvRemote(command) {
         for (const container of chrome) {
             if (container.closest('main,article,[role=main],[role=dialog]')
                     || container.getBoundingClientRect().top + scrollY > 420) continue;
-            for (const element of container.querySelectorAll('a[href],button,[role=menuitem]')) {
+            for (const element of container.querySelectorAll('a[href],button,[role=button],[role=menuitem]')) {
                 if (element.matches(':disabled,[aria-disabled=true]')
                         || element.closest('form,[role=dialog]')) continue;
+                if (firstSite && element.closest('#leftMenu .js-subMenu')) continue;
+                if (firstSite && element.matches('[data-event="header_paid_tabs"],.js-headerUploadBtn,.js-liveCam')) continue;
                 let icon = '';
                 if (element.matches('#headerUserIcon') || element.querySelector('.icon-user,.ph-icon-user-circle')) icon = 'Вход и профиль';
                 else if (element.querySelector('.icon-search-1,.ph-icon-search')) icon = 'Поиск';
@@ -34,7 +41,9 @@ function tvRemote(command) {
                 labels.add(text.toLowerCase());
             }
         }
-        return found;
+        if (!firstSite) return found;
+        const priority = text => /^(?:поиск|вход и профиль|категории|видео|меню сайта)$/i.test(text) ? 0 : 1;
+        return found.sort((a,b) => priority(a.text) - priority(b.text)).slice(0, 30);
     };
     const state = window.__tvlinksState ||= {};
     const focused = document.activeElement;
@@ -58,6 +67,32 @@ function tvRemote(command) {
         const points = [[x, y], [x, Math.max(top + 1, rect.top + 5)], [Math.max(left + 1, rect.left + 5), y],
             [Math.min(left + width - 1, rect.right - 5), y]];
         return points.find(([px, py]) => element.contains(document.elementFromPoint(px, py)));
+    };
+    const adSkip = () => {
+        const labeled = document.querySelectorAll(skipControls + ',[aria-label*="Skip ad" i],[aria-label*="Пропустить рекламу" i],'
+            + '[title*="Skip ad" i],.mgp_container button,.mgp_container [role=button],.plyr button,'
+            + ':is([id^=player],[class*=mgp],[data-video-player]) [class*=skip i]');
+        for (const candidate of labeled) {
+            if (candidate.matches(':disabled,[aria-disabled=true],[disabled]')) continue;
+            const label = (candidate.getAttribute('aria-label') || candidate.getAttribute('title') || candidate.textContent || '')
+                .trim().replace(/\s+/g, ' ');
+            if (!candidate.matches(skipControls) && !/^(?:skip (?:this )?ad(?:vertisement)?|пропустить рекламу)(?:\s*[›»→])?$/i.test(label)) continue;
+            if (candidate.matches('.jw-skip:not(.jw-skippable),.ima-skip-button:not(.ima-skip-button-enabled),.vjs-skip-button:not(.enabled)')
+                    || /(?:skip .* in \d|через\s+\d|^\d+$)/i.test(label)) continue;
+            const button = candidate.closest('button,[role=button],.jw-skip,.ima-skip-button,.vjs-skip-button') || candidate;
+            const rect = button.getBoundingClientRect();
+            const style = getComputedStyle(button);
+            if (visible(rect) && style.visibility === 'visible' && Number(style.opacity) > 0
+                    && clickPoint(button, rect)) return button;
+        }
+        return null;
+    };
+    const selectElement = (element, rect) => {
+        state.selected?.removeAttribute('data-tvlinks-selected');
+        state.selected = element;
+        state.lastPoint = point(rect);
+        element.setAttribute('data-tvlinks-selected', '');
+        element.focus({preventScroll: true});
     };
     const target = element => {
         let preview = element.querySelector('img,video');
@@ -97,11 +132,14 @@ function tvRemote(command) {
         if (!document.getElementById('tvlinks-ad-style')) {
             const style = document.createElement('style');
             style.id = 'tvlinks-ad-style';
-            style.textContent = 'html[data-tvlinks-ads] :is(.middleOutstreamPlayer,[data-tvlinks-ad-banner],'
-                + 'iframe[src*="trafficjunky.net"],iframe[src*="exoclick.com"],iframe[src*="juicyads.com"]){display:none!important}';
+            style.textContent = 'html[data-tvlinks-ads] :is(.middleOutstreamPlayer,.relatedOutstreamPlayer,'
+                + '#aniview-ads,#aniview--player,.aniview-inline-player,[data-tvlinks-ad-banner],'
+                + 'iframe[src*="trafficjunky.net"],iframe[src*="trafficjunky.com"],iframe[src*="exoclick.com"],iframe[src*="juicyads.com"],'
+                + 'iframe[src*="octo25.me"],iframe[src*="aniview.com"]){display:none!important}';
             if (location.hostname.endsWith('.pornhub.com') || location.hostname === 'pornhub.com') {
-                style.textContent += 'html[data-tvlinks-ads] :is(.sideAds,.js_promoItem,.sniperModeEngaged,'
-                    + 'a[data-event="header_paid_tabs"],a[href^="https://ads.trafficjunky.net/"]){display:none!important}';
+                style.textContent += 'html[data-tvlinks-ads] :is(.sideAds,.js_promoItem,.sniperModeEngaged,.adsbytrafficjunky,'
+                    + 'div[id^="customSkin"],.adsRemoveButtonWrapper,a[data-event="header_paid_tabs"],'
+                    + 'a[href^="https://ads.trafficjunky.net/"]){display:none!important}';
             }
             document.documentElement.append(style);
         }
@@ -159,6 +197,9 @@ function tvRemote(command) {
             const style = document.createElement('style');
             style.id = 'tvlinks-nav-style';
             style.textContent = 'html[data-tvlinks-reduce-nav] :is([data-tvlinks-nav],[data-tvlinks-hidden-section]){display:none!important}';
+            if (firstSite) {
+                style.textContent += 'html[data-tvlinks-reduce-nav] :is(' + firstBars + ',#mobileHeader .js-headerUploadBtn){display:none!important}';
+            }
             document.documentElement.append(style);
         }
         for (const navigation of document.querySelectorAll('nav,[role=navigation],#mobileHeader .bottomNav,' + secondBars)) {
@@ -201,24 +242,46 @@ function tvRemote(command) {
         return null;
     }
 
-    if (command === 'fullscreen' || command === 'media' || command === 'rewind' || command === 'forward') {
+    if (command === 'fullscreen' || command === 'playback' || command === 'media' || command === 'rewind'
+            || command === 'forward' || command === 'skipAd' || command.startsWith('seek:')) {
+        const skip = command === 'skipAd' || command === 'playback' ? adSkip() : null;
+        if (command === 'skipAd') {
+            if (!skip) return null;
+            skip.click();
+            return true;
+        }
         const players = Array.from(document.querySelectorAll('video:not([data-tvlinks-preview]),iframe[allowfullscreen],iframe[allow*=fullscreen]'))
             .filter(element => {
                 const rect = element.getBoundingClientRect();
                 return rect.width >= 160 && rect.height >= 80 && !element.closest('.middleOutstreamPlayer,[data-tvlinks-ad-banner]');
             });
-        const player = players.find(element => element.tagName === 'VIDEO' && !element.paused)
+        const primary = players.find(element => element.matches(firstSite ? 'video.player-html5' : 'video#player'));
+        const player = primary || players.find(element => element.tagName === 'VIDEO' && !element.paused
+            && !element.closest('.ima-ad-container,.mgp_adContainer,.jw-ads'))
             || players.find(element => element === active || element.closest(playerArea)?.contains(active)) || players[0];
+        const status = () => {
+            const isVideo = player?.tagName === 'VIDEO';
+            const ready = !!adSkip();
+            const ad = ready || isVideo && !!player.closest('.ima-ad-container,.mgp_adContainer,.jw-ads');
+            const duration = isVideo && !ad && Number.isFinite(player.duration) ? player.duration : 0;
+            return [isVideo && Number.isFinite(player.currentTime) ? player.currentTime : 0,
+                duration, !isVideo || player.paused, ad, ready];
+        };
+        if (command === 'playback') return status();
         if (!player) return null;
         if (command !== 'fullscreen') {
             if (player.tagName !== 'VIDEO') return null;
             if (command === 'media') {
-                if (player.paused) player.play().catch(() => {});
+                const availableSkip = adSkip();
+                if (availableSkip) availableSkip.click();
+                else if (player.paused) player.play().catch(() => {});
                 else player.pause();
-            } else if (Number.isFinite(player.duration)) {
-                player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + (command === 'forward' ? 10 : -10)));
+            } else if (status()[1] > 0) {
+                const next = command.startsWith('seek:') ? Number(command.slice(5))
+                    : player.currentTime + (command === 'forward' ? 10 : -10);
+                if (Number.isFinite(next)) player.currentTime = Math.max(0, Math.min(player.duration, next));
             }
-            return true;
+            return status();
         }
         if (!document.fullscreenEnabled) return null;
         document.querySelector('[data-tvlinks-fullscreen-action]')?.remove();
@@ -240,6 +303,10 @@ function tvRemote(command) {
     }
 
     if (command === 'ok' && active && active.matches(selector) && visible(current)) {
+        const availableSkip = adSkip();
+        if (availableSkip && (active === availableSkip || active.matches('video,iframe') || active.closest(playerArea))) {
+            return coordinates(clickPoint(availableSkip, availableSkip.getBoundingClientRect()));
+        }
         if (active.matches('video,iframe')) return 'player';
         const at = clickPoint(active, current);
         if (at) return coordinates(at);
@@ -276,18 +343,18 @@ function tvRemote(command) {
         element, rect: element.getBoundingClientRect()
     })).filter(({element, rect}) => {
         if (!visible(rect) || element.matches(':disabled,[aria-disabled=true],[data-tvlinks-section],[data-tvlinks-preview]')
-                || element.closest('[inert],[aria-hidden=true],.middleOutstreamPlayer')) return false;
+                || element.closest('[inert],[aria-hidden=true],.middleOutstreamPlayer,.relatedOutstreamPlayer')) return false;
+        if (firstSite) {
+            const card = element.closest('.videoblock,.pcVideoListItem,.js-videoListItem');
+            const thumb = card?.querySelector('a[href*="view_video.php"]:has(img)');
+            if (thumb && element !== thumb && !thumb.contains(element)) return false;
+        }
         if (element.matches('[tabindex="-1"]') && !element.matches('a[href],button,video,' + playerControls)) return false;
         const style = getComputedStyle(element);
         return style.visibility === 'visible' && Number(style.opacity) !== 0 && clickPoint(element, rect);
     });
     const select = ({element, rect}) => {
-        state.selected?.removeAttribute('data-tvlinks-selected');
-        state.selected = element;
-        state.lastPoint = point(rect);
-        element.setAttribute('data-tvlinks-selected', '');
-        // A visible selection remains even when site JavaScript takes DOM focus.
-        element.focus({preventScroll: true});
+        selectElement(element, rect);
         return target(element);
     };
     const pickEdge = (list, afterScroll) => {
@@ -303,6 +370,11 @@ function tvRemote(command) {
         list.sort((a,b) => edgeRank(a) - edgeRank(b));
         return list[0];
     };
+    const availableSkip = firstSite && directional ? adSkip() : null;
+    if (availableSkip && active !== availableSkip
+            && (!usable || active?.matches('video,iframe') || active?.closest(playerArea))) {
+        return select({element: availableSkip, rect: availableSkip.getBoundingClientRect()});
+    }
     const list = candidates();
     if (!usable && list.length) return select(pickEdge(list, false));
     if (usable && directional) {

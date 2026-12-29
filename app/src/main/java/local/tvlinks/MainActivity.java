@@ -41,6 +41,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -59,6 +60,8 @@ import java.io.InputStreamReader;
 import java.net.Inet4Address;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public final class MainActivity extends Activity {
@@ -90,6 +93,13 @@ public final class MainActivity extends Activity {
     private int remoteGeneration;
     private int heldKey;
     private boolean heldAction;
+    private TextView seekFeedback;
+    private final Runnable hideSeekFeedback = () -> {
+        if (seekFeedback != null) {
+            root.removeView(seekFeedback);
+            seekFeedback = null;
+        }
+    };
     private Bitmap secondIcon;
     private Button secondTile;
     private boolean iconLoading;
@@ -239,6 +249,11 @@ public final class MainActivity extends Activity {
             else webRemote("fullscreen");
         });
         drawerItem(items, "Управление видео", this::showPlayerControls);
+        boolean first = SiteLinks.FIRST.equals(currentSite);
+        if (first) {
+            drawerItem(items, "Видео сайта", () -> openFirstSection("video"));
+            drawerItem(items, "Категории", () -> openFirstSection("categories"));
+        }
         drawerItem(items, "Главная", this::showHome);
         drawerItem(items, "Ссылка с телефона", () -> {
             showHome();
@@ -259,7 +274,9 @@ public final class MainActivity extends Activity {
                 addSpace(items, 6);
                 for (int i = 0; i < sections.length(); i++) {
                     int index = i;
-                    drawerItem(items, sections.getString(i), () -> webRemote("section:" + index));
+                    String title = sections.getString(i);
+                    if (first && title.matches("(?iu)категории|видео|все видео")) continue;
+                    drawerItem(items, title, () -> webRemote("section:" + index));
                 }
             } catch (JSONException ignored) {
                 // The native controls remain available while the page is changing.
@@ -267,22 +284,137 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void openFirstSection(String path) {
+        if (browser == null) return;
+        if (video != null) hideVideo();
+        browser.loadUrl(SiteLinks.FIRST + path, Map.of("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.7"));
+    }
+
     private void showPlayerControls() {
         if (browser == null) return;
-        new AlertDialog.Builder(this).setTitle("Управление видео")
-                .setItems(new String[] {video == null ? "На весь экран" : "Выйти из полного экрана",
-                                "Пауза / Продолжить", "Назад на 10 секунд", "Вперёд на 10 секунд"},
-                        (dialog, choice) -> root.post(() -> {
-                            switch (choice) {
-                                case 0 -> { if (video != null) hideVideo(); else webRemote("fullscreen"); }
-                                case 1 -> webRemote("media");
-                                case 2 -> webRemote("rewind");
-                                case 3 -> webRemote("forward");
-                                default -> { }
-                            }
-                        }))
-                .setNegativeButton("Закрыть", null)
-                .show();
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24), dp(12), dp(24), dp(16));
+        TextView time = label("Позиция видео", 16, TEXT, false);
+        panel.addView(time);
+        SeekBar timeline = new SeekBar(this);
+        timeline.setContentDescription("Позиция видео");
+        timeline.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        timeline.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        timeline.setFocusable(true);
+        timeline.setFocusableInTouchMode(true);
+        timeline.setEnabled(false);
+        panel.addView(timeline, new LinearLayout.LayoutParams(-1, dp(52)));
+        LinearLayout actions = new LinearLayout(this);
+        panel.addView(actions);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Управление видео")
+                .setView(panel).setNegativeButton("Закрыть", null).create();
+        Button play = button("Пауза / Продолжить", () -> playback("media", null));
+        Button fullscreen = button(video == null ? "На весь экран" : "Выйти из полного экрана", () -> {
+            dialog.dismiss();
+            if (video != null) hideVideo();
+            else webRemote("fullscreen");
+        });
+        addAction(actions, play);
+        addAction(actions, fullscreen);
+        Button skip = button("Пропустить рекламу", () -> playback("skipAd", null));
+        skip.setVisibility(View.GONE);
+        panel.addView(skip, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        final long[] lastScrub = {0};
+        Runnable submitSeek = () -> playback("seek:" + timeline.getProgress(), null);
+        timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                lastScrub[0] = SystemClock.uptimeMillis();
+                time.setText(playbackTime(progress, timeline.getMax()));
+                timeline.removeCallbacks(submitSeek);
+                timeline.postDelayed(submitSeek, 180);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        Runnable refresh = new Runnable() {
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                playback("playback", info -> {
+                    if (!dialog.isShowing() || info == null) return;
+                    play.setText(info.paused() ? "Воспроизвести" : "Пауза");
+                    boolean wasSkippable = skip.isShown() && skip.isEnabled();
+                    skip.setVisibility(info.ad() ? View.VISIBLE : View.GONE);
+                    skip.setEnabled(info.skippable());
+                    if (!wasSkippable && info.skippable()) skip.requestFocus();
+                    boolean seekable = info.duration() > 0;
+                    if (seekable && !timeline.isEnabled()) {
+                        timeline.setEnabled(true);
+                        timeline.setMax(info.duration());
+                        timeline.setKeyProgressIncrement(10);
+                        timeline.requestFocus();
+                    } else if (!seekable) {
+                        timeline.setEnabled(false);
+                    }
+                    if (seekable && SystemClock.uptimeMillis() - lastScrub[0] >= 800) {
+                        timeline.setProgress(info.position());
+                        time.setText(playbackTime(info.position(), info.duration()));
+                    } else if (!seekable) {
+                        time.setText(info.ad() ? "Сейчас идёт реклама" : "Перемотка пока недоступна");
+                    }
+                });
+                panel.postDelayed(this, 750);
+            }
+        };
+        dialog.setOnDismissListener(ignored -> {
+            panel.removeCallbacks(refresh);
+            timeline.removeCallbacks(submitSeek);
+            if (lastScrub[0] != 0 && SystemClock.uptimeMillis() - lastScrub[0] < 180) submitSeek.run();
+        });
+        dialog.show();
+        refresh.run();
+    }
+
+    private record Playback(int position, int duration, boolean paused, boolean ad, boolean skippable) {}
+
+    private void playback(String command, Consumer<Playback> complete) {
+        if (!remoteReady || browser == null) return;
+        WebView view = browser;
+        int document = documentGeneration;
+        view.evaluateJavascript("window.__tvLinksRun('" + command + "')", result -> {
+            if (view != browser || document != documentGeneration) return;
+            Playback info = null;
+            if (result != null && result.startsWith("[")) {
+                try {
+                    JSONArray values = new JSONArray(result);
+                    info = new Playback(values.getInt(0), values.getInt(1), values.getBoolean(2),
+                            values.getBoolean(3), values.getBoolean(4));
+                } catch (JSONException ignored) { }
+            }
+            if ("skipAd".equals(command) && !"true".equals(result)) toast("Кнопка пропуска пока недоступна.");
+            if (complete != null) complete.accept(info);
+        });
+    }
+
+    private void showSeekFeedback(Playback info) {
+        if (video == null || info == null || info.duration() <= 0) return;
+        if (seekFeedback == null) {
+            seekFeedback = label("", 17, TEXT, true);
+            seekFeedback.setBackground(rounded(0xe0212a24));
+            seekFeedback.setPadding(dp(16), dp(8), dp(16), dp(8));
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            params.bottomMargin = dp(26);
+            root.addView(seekFeedback, params);
+        }
+        seekFeedback.setText(playbackTime(info.position(), info.duration()));
+        root.removeCallbacks(hideSeekFeedback);
+        root.postDelayed(hideSeekFeedback, 1700);
+    }
+
+    private static String playbackTime(int position, int duration) {
+        return clockTime(position) + " / " + clockTime(duration);
+    }
+
+    private static String clockTime(int seconds) {
+        return seconds >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                : String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
     private Button drawerItem(LinearLayout items, String text, Runnable click) {
@@ -506,6 +638,8 @@ public final class MainActivity extends Activity {
 
     private void hideVideo() {
         if (video == null) return;
+        root.removeCallbacks(hideSeekFeedback);
+        hideSeekFeedback.run();
         root.removeView(video);
         video = null;
         WebChromeClient.CustomViewCallback callback = videoCallback;
@@ -562,8 +696,8 @@ public final class MainActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_UP) showSiteMenu();
             return true;
         }
-        boolean holdable = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
-                || key == KeyEvent.KEYCODE_DPAD_CENTER;
+        boolean holdable = key == KeyEvent.KEYCODE_DPAD_CENTER || (video == null || pointerMode)
+                && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT);
         if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             heldKey = key;
             heldAction = false;
@@ -580,11 +714,15 @@ public final class MainActivity extends Activity {
             return true;
         }
         if (video != null && !pointerMode) {
-            if (event.getAction() == KeyEvent.ACTION_UP) {
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN
+                        && (event.getRepeatCount() == 0 || event.getEventTime() - lastRepeat >= 260)) {
+                    lastRepeat = event.getEventTime();
+                    playback(key == KeyEvent.KEYCODE_DPAD_LEFT ? "rewind" : "forward", this::showSeekFeedback);
+                }
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
                 switch (key) {
-                    case KeyEvent.KEYCODE_DPAD_CENTER -> webRemote("media");
-                    case KeyEvent.KEYCODE_DPAD_LEFT -> webRemote("rewind");
-                    case KeyEvent.KEYCODE_DPAD_RIGHT -> webRemote("forward");
+                    case KeyEvent.KEYCODE_DPAD_CENTER -> playback("media", null);
                     default -> showPlayerControls();
                 }
             }
@@ -777,6 +915,16 @@ public final class MainActivity extends Activity {
         button.setPadding(dp(24), 0, dp(16), 0);
         button.setCompoundDrawablePadding(dp(14));
         button.setTextSize(20);
+        button.setStateListAnimator(null);
+        button.setElevation(0f);
+        button.setTranslationZ(0f);
+        button.setTextColor(TEXT);
+        StateListDrawable outline = new StateListDrawable();
+        GradientDrawable highlighted = rounded(PANEL);
+        highlighted.setStroke(dp(3), ACCENT);
+        outline.addState(new int[] {android.R.attr.state_focused}, highlighted);
+        outline.addState(new int[0], rounded(PANEL));
+        button.setBackground(outline);
         if (!first) {
             secondTile = button;
             applySecondIcon();

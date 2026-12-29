@@ -3,8 +3,8 @@ param(
     [Parameter(Mandatory)][string]$AndroidJar,
     [Parameter(Mandatory)][string]$BuildTools,
     [Parameter(Mandatory)][string]$ZxingJar,
-    [ValidatePattern('^\d{1,6}(\.\d{1,6}){1,2}$')][string]$Version = '1.5',
-    [ValidateRange(1,2147483647)][int]$VersionCode = 6
+    [ValidatePattern('^\d{1,6}(\.\d{1,6}){1,2}$')][string]$Version = '1.6',
+    [ValidateRange(1,2147483647)][int]$VersionCode = 7
 )
 
 $ErrorActionPreference = 'Stop'
