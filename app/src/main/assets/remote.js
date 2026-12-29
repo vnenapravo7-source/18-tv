@@ -3,7 +3,7 @@ function tvRemote(command) {
         + '[data-action=skip-ad],[id*=skipAd i],[class*=skipAd i],[class*=ad-skip i],[class*=skip-ad i]';
     const playerControls = '.plyr__control[data-plyr=fullscreen],.vjs-fullscreen-control,.jw-icon-fullscreen,.mgp_fullscreen,[data-action=fullscreen],'
         + skipControls;
-    const playerArea = '.plyr,.video-js,.jwplayer,.mgp_container,[data-video-player]';
+    const playerArea = '.plyr,.video-js,.jwplayer,.mgp_container,[data-video-player],#playerWrapper,.videoPlayerWrapper';
     const selector = 'a[href],button,input:not([type=hidden]),select,textarea,summary,iframe,video,[role=button],[role=link],[role=menuitem],[tabindex],'
         + playerControls;
     const secondSite = location.hostname === 'sex-studentki.live' || location.hostname.endsWith('.sex-studentki.live');
@@ -265,7 +265,7 @@ function tvRemote(command) {
             const ad = ready || isVideo && !!player.closest('.ima-ad-container,.mgp_adContainer,.jw-ads');
             const duration = isVideo && !ad && Number.isFinite(player.duration) ? player.duration : 0;
             return [isVideo && Number.isFinite(player.currentTime) ? player.currentTime : 0,
-                duration, !isVideo || player.paused, ad, ready];
+                duration, !isVideo || player.paused || firstSite && !player.currentSrc, ad, ready];
         };
         if (command === 'playback') return status();
         if (!player) return null;
@@ -274,6 +274,24 @@ function tvRemote(command) {
             if (command === 'media') {
                 const availableSkip = adSkip();
                 if (availableSkip) availableSkip.click();
+                else if (firstSite && !player.currentSrc && player.readyState === 0) {
+                    const area = player.closest(playerArea) || player.parentElement;
+                    const start = Array.from(area.querySelectorAll('button,[role=button],[class*=playBtn i],[class*=playButton i]'))
+                        .find(control => {
+                            const name = [control.getAttribute('class'), control.getAttribute('aria-label'), control.getAttribute('title')].join(' ');
+                            const rect = control.getBoundingClientRect();
+                            return /\bplay\b|playBtn|playButton|воспроизвести/i.test(name) && visible(rect) && clickPoint(control, rect);
+                        });
+                    const rect = player.getBoundingClientRect();
+                    if (start) return [...coordinates(clickPoint(start, start.getBoundingClientRect())), 'activate'];
+                    if (visible(rect)) {
+                        const at = point(rect);
+                        const hit = document.elementFromPoint(...at);
+                        if (hit && area.contains(hit) && !hit.closest('a[href],input,select,textarea')
+                                && !hit.closest('[data-tvlinks-ad-banner]')) return [...coordinates(at), 'activate'];
+                    }
+                    return status();
+                }
                 else if (player.paused) player.play().catch(() => {});
                 else player.pause();
             } else if (status()[1] > 0) {

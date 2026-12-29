@@ -124,7 +124,7 @@ final class ReleaseUpdater implements AutoCloseable {
             JSONArray assets = response.getJSONArray("assets");
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject asset = assets.getJSONObject(i);
-                String name = "TV-Links-" + version + ".apk";
+                String name = "18-TV-" + version + ".apk";
                 if (!name.equals(asset.optString("name"))) continue;
                 long size = asset.optLong("size");
                 String digest = asset.optString("digest");
@@ -158,7 +158,7 @@ final class ReleaseUpdater implements AutoCloseable {
         }
         dialog = new AlertDialog.Builder(activity)
                 .setTitle("Разрешение на обновление")
-                .setMessage("В настройках Android разрешите установку приложений из «ТВ Ссылки».")
+                .setMessage("В настройках Android разрешите установку приложений из «" + activity.getString(R.string.app_name) + "».")
                 .setPositiveButton("Открыть настройки", (ignored, which) -> {
                     pendingPermission = release;
                     try {
@@ -293,7 +293,7 @@ final class ReleaseUpdater implements AutoCloseable {
         connection.setReadTimeout(10000);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("Accept", accept);
-        connection.setRequestProperty("User-Agent", "TV-Links-Android-TV");
+        connection.setRequestProperty("User-Agent", "18-TV-Android-TV");
         return connection;
     }
 

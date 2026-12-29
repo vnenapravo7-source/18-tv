@@ -61,7 +61,7 @@ public final class PairingSmoke {
             int status = connection.getResponseCode();
             try (var body = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
                 String html = new String(body.readAllBytes(), StandardCharsets.UTF_8);
-                assert html.contains("<h1>ТВ Ссылки</h1>");
+                assert html.contains("<h1>18 TV</h1>");
             }
             return status;
         } finally {

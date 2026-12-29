@@ -136,7 +136,16 @@ public final class MainActivity extends Activity {
         closeBrowser();
         root.removeAllViews();
         LinearLayout page = page();
-        page.addView(label("ТВ Ссылки", 42, TEXT, true));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.icon);
+        mark.setContentDescription("18+");
+        LinearLayout.LayoutParams markSize = new LinearLayout.LayoutParams(dp(54), dp(54));
+        markSize.rightMargin = dp(15);
+        header.addView(mark, markSize);
+        header.addView(label(getString(R.string.app_name), 42, TEXT, true));
+        page.addView(header);
         addSpace(page, 8);
         page.addView(label("Откройте сайт или отправьте ссылку с телефона", 17, MUTED, false));
         addSpace(page, 30);
@@ -384,6 +393,12 @@ public final class MainActivity extends Activity {
             if (result != null && result.startsWith("[")) {
                 try {
                     JSONArray values = new JSONArray(result);
+                    if ("activate".equals(values.optString(4))) {
+                        View target = video == null ? view : video;
+                        tap(target, (float) (values.getDouble(0) * target.getWidth() / values.getDouble(2)),
+                                (float) (values.getDouble(1) * target.getHeight() / values.getDouble(3)));
+                        return;
+                    }
                     info = new Playback(values.getInt(0), values.getInt(1), values.getBoolean(2),
                             values.getBoolean(3), values.getBoolean(4));
                 } catch (JSONException ignored) { }

@@ -161,13 +161,13 @@ final class PhonePairing implements AutoCloseable {
         byte[] body = ("""
                 <!doctype html><html lang="ru"><meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>ТВ Ссылки</title>
+                <title>18 TV</title>
                 <style>
                   *{box-sizing:border-box}body{margin:0;padding:32px 20px;background:#101813;color:#f0f7f1;font:17px system-ui}
                   main{max-width:420px;margin:auto}h1{font-size:30px;margin:12px 0 24px}p{color:#a6f3be}
                   label{display:block;margin:18px 0}input,button{width:100%;margin-top:8px;padding:13px;border-radius:10px;font:inherit}
                   input{background:#1d2b22;color:#f0f7f1;border:1px solid #6f8777}button{background:#a6f3be;color:#102017;border:0;font-weight:700}
-                </style><main><h1>ТВ Ссылки</h1>
+                </style><main><h1>18 TV</h1>
                 """ + notice + form + "</main></html>").getBytes(StandardCharsets.UTF_8);
         String headers = "HTTP/1.1 " + status + "\r\n"
                 + "Content-Type: text/html; charset=utf-8\r\n"

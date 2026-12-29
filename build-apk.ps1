@@ -57,7 +57,7 @@ if (!(Test-Path -LiteralPath $keystore)) {
     Invoke-BuildTool "$java/keytool.exe" @('-genkeypair','-keystore',$keystore,'-storepass','android','-keypass','android',
         '-alias','tvlinks','-keyalg','RSA','-keysize','2048','-validity','10000','-dname','CN=TV Links Local')
 }
-$apk = "$project/TV-Links-$Version.apk"
+$apk = "$project/18-TV-$Version.apk"
 Invoke-BuildTool "$BuildTools/apksigner.bat" @('sign','--ks',$keystore,'--ks-pass','pass:android','--key-pass','pass:android',
     '--v4-signing-enabled','false','--out',$apk,"$build/aligned.apk")
 Invoke-BuildTool "$BuildTools/apksigner.bat" @('verify','--verbose',$apk)
